@@ -1,0 +1,24 @@
+# Local runtime data, private chats, deliverables & logs
+data/
+deliverables/
+runs/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Compiled macOS Accessibility helper binary (rebuilt automatically on launch)
+bin/muse_ax
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
