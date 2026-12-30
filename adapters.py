@@ -15,11 +15,12 @@ import time
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent
+IS_WINDOWS = sys.platform == "win32"
 MUSE_AX_BIN = ROOT / "bin" / "muse-ax"
 MUSE_LOCK = threading.Lock()
 
-VENV_BIN = ROOT / ".venv" / "bin"
-VENV_PYTHON = VENV_BIN / "python3"
+VENV_BIN = ROOT / ".venv" / ("Scripts" if IS_WINDOWS else "bin")
+VENV_PYTHON = VENV_BIN / ("python.exe" if IS_WINDOWS else "python3")
 DELIVERABLES_ROOT = ROOT / "deliverables"
 
 GUARDRAIL_READONLY = (
@@ -52,7 +53,9 @@ def prepend_venv_path(base_env: dict[str, str] | None = None) -> dict[str, str]:
     env = (base_env or os.environ).copy()
     if VENV_BIN.is_dir():
         cur_path = env.get("PATH", "")
-        env["PATH"] = f"{VENV_BIN}:{cur_path}" if cur_path else str(VENV_BIN)
+        env["PATH"] = f"{VENV_BIN}{os.pathsep}{cur_path}" if cur_path else str(VENV_BIN)
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     return env
 
 
@@ -76,43 +79,60 @@ def _port_open(host: str, port: int, timeout: float = 0.25) -> bool:
         return False
 
 
+def _is_usable_bin(c: str | None) -> bool:
+    if not c:
+        return False
+    p = Path(c)
+    if not p.is_file():
+        return False
+    return True if IS_WINDOWS else os.access(c, os.X_OK)
+
+
 def resolve_grok_bin() -> str | None:
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
     candidates = [
         os.environ.get("BOTTEAM_GROK_BIN"),
-        str(Path.home() / ".local" / "bin" / "grok"),
-        str(Path.home() / ".grok" / "bin" / "grok"),
         shutil.which("grok"),
+        str(Path.home() / ".grok" / "bin" / ("grok.exe" if IS_WINDOWS else "grok")),
+        str(Path.home() / ".local" / "bin" / ("grok.exe" if IS_WINDOWS else "grok")),
+        str(local_app / "grok" / "bin" / "grok.exe") if IS_WINDOWS else None,
     ]
     for c in candidates:
-        if c and Path(c).is_file() and os.access(c, os.X_OK):
+        if _is_usable_bin(c):
             return c
     return None
 
 
 def resolve_agy_bin() -> str | None:
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
     candidates = [
         os.environ.get("BOTTEAM_AGY_BIN"),
-        str(Path.home() / ".local" / "bin" / "agy"),
         shutil.which("agy"),
+        str(Path.home() / ".local" / "bin" / ("agy.exe" if IS_WINDOWS else "agy")),
+        str(local_app / "agy" / "bin" / "agy.exe") if IS_WINDOWS else None,
     ]
     for c in candidates:
-        if c and Path(c).is_file() and os.access(c, os.X_OK):
+        if _is_usable_bin(c):
             return c
     return None
 
 
 def resolve_codex_bin() -> str | None:
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
+    appdata = Path(os.environ.get("APPDATA", ""))
     candidates = [
         os.environ.get("BOTTEAM_CODEX_BIN"),
         shutil.which("codex"),
-        str(Path.home() / ".local" / "bin" / "codex"),
+        str(local_app / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe") if IS_WINDOWS else None,
+        str(appdata / "npm" / "codex.cmd") if IS_WINDOWS else None,
+        str(Path.home() / ".local" / "bin" / ("codex.exe" if IS_WINDOWS else "codex")),
         str(Path.home() / ".npm-global" / "bin" / "codex"),
         "/usr/local/bin/codex",
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     ]
     for c in candidates:
-        if c and Path(c).is_file() and os.access(c, os.X_OK):
+        if _is_usable_bin(c):
             return c
     return None
 
@@ -121,8 +141,8 @@ def build_agy_env() -> tuple[dict[str, str], str | None]:
     env = prepend_venv_path()
     proxy = env.get("BOTTEAM_AGY_PROXY") or env.get("HTTPS_PROXY") or env.get("HTTP_PROXY")
     if not proxy:
-        # Auto-probe common local proxy ports (37681 sing-box on Mac; 7890/7897 Mihomo/Clash on Linux)
-        for port in (37681, 7890, 7897):
+        # Auto-probe common local proxy ports (37681 sing-box on Mac; 7890/7897/10808/10809 Clash/v2ray on Linux/Windows)
+        for port in (37681, 7890, 7897, 10808, 10809):
             if _port_open("127.0.0.1", port):
                 proxy = f"http://127.0.0.1:{port}"
                 break
@@ -141,7 +161,8 @@ def build_agy_env() -> tuple[dict[str, str], str | None]:
 
 def ensure_muse_ax_compiled() -> tuple[bool, str]:
     if sys.platform != "darwin":
-        return False, "Muse.app 桌面辅助功能桥接仅支持 macOS（当前 Linux 环境默认启用 grok + agy + codex 协同）"
+        plat = "Windows" if IS_WINDOWS else "Linux"
+        return False, f"Muse.app 桌面辅助功能桥接仅支持 macOS（当前 {plat} 环境默认启用 grok + agy + codex 协同）"
     if MUSE_AX_BIN.is_file() and os.access(MUSE_AX_BIN, os.X_OK):
         src = ROOT / "muse_ax.swift"
         if not src.exists() or MUSE_AX_BIN.stat().st_mtime >= src.stat().st_mtime:
@@ -165,7 +186,7 @@ def check_all_agents(prompt_ax: bool = False) -> dict[str, dict[str, Any]]:
     if not grok:
         report["grok"] = {"ok": False, "role": "总管 (Coordinator)", "detail": "未找到 grok CLI"}
     else:
-        proc = subprocess.run([grok, "whoami"], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run([grok, "whoami"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         out = (proc.stdout + "\n" + proc.stderr).strip()
         first_line = next((ln.strip() for ln in out.splitlines() if "Logged in" in ln or "✓" in ln), out.splitlines()[-1] if out else "")
         report["grok"] = {
@@ -180,7 +201,7 @@ def check_all_agents(prompt_ax: bool = False) -> dict[str, dict[str, Any]]:
     if not codex:
         report["codex"] = {"ok": False, "role": "开发与算量执行", "detail": "未找到 codex CLI"}
     else:
-        proc = subprocess.run([codex, "login", "status"], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run([codex, "login", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         out = (proc.stdout + " " + proc.stderr).strip()
         ok = (proc.returncode == 0) and ("ChatGPT" in out)
         report["codex"] = {
@@ -196,9 +217,9 @@ def check_all_agents(prompt_ax: bool = False) -> dict[str, dict[str, Any]]:
         report["agy"] = {"ok": False, "role": "深度推理与规则复核", "detail": "未找到 agy CLI"}
     else:
         env, proxy = build_agy_env()
-        proc = subprocess.run([agy, "--version"], capture_output=True, text=True, env=env, timeout=10)
+        proc = subprocess.run([agy, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=10)
         ver = (proc.stdout or proc.stderr).strip()
-        auth_proc = subprocess.run([agy, "login", "--status"], capture_output=True, text=True, env=env, timeout=12)
+        auth_proc = subprocess.run([agy, "login", "--status"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=12)
         auth_ok = auth_proc.returncode == 0
         auth_note = "已登录" if auth_ok else "未登录（请执行 `agy login --no-browser` 完成登录）"
         report["agy"] = {

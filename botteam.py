@@ -16,13 +16,16 @@ from pathlib import Path
 import subprocess
 import sys
 
-# Ensure we run inside .venv Python when TUI is invoked, even if called via `python3 botteam.py`
+# Ensure we run inside .venv Python when TUI is invoked, even if called via `python botteam.py`
 ROOT = Path(__file__).resolve().parent
-VENV_PYTHON = ROOT / ".venv" / "bin" / "python"
+IS_WINDOWS = sys.platform == "win32"
+VENV_PYTHON = ROOT / ".venv" / ("Scripts" if IS_WINDOWS else "bin") / ("python.exe" if IS_WINDOWS else "python")
 
 
 def _reexec_in_venv_if_needed() -> None:
     if VENV_PYTHON.is_file() and Path(sys.executable).resolve() != VENV_PYTHON.resolve():
+        if IS_WINDOWS:
+            raise SystemExit(subprocess.call([str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]]))
         os.execv(str(VENV_PYTHON), [str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
@@ -79,6 +82,11 @@ def cmd_tmux(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     report = check_all_agents(prompt_ax=args.prompt_ax)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -86,10 +94,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print("=== BotTeam · 四端连通性与权限核查 ===")
         for name in ("grok", "agy", "codex", "muse"):
             info = report.get(name, {})
-            icon = "✓" if info.get("ok") else "✗"
+            icon = "✓" if info.get("ok") else ("-" if (name == "muse" and sys.platform != "darwin") else "✗")
             print(f"[{icon}] {name:<6} | {info.get('role', '')}")
             print(f"           {info.get('detail', '')}")
-    all_ok = all(v.get("ok") for v in report.values())
+    required = ("grok", "agy", "codex", "muse") if sys.platform == "darwin" else ("grok", "agy", "codex")
+    all_ok = all(report.get(k, {}).get("ok") for k in required)
     return 0 if all_ok else 1
 
 

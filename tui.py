@@ -229,10 +229,12 @@ class NewBotModal(ModalScreen[tuple[str, str, str, str] | None]):
 
 
 def _copy_to_clipboard(text: str) -> bool:
-    for cmd in (["pbcopy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+    cmds = (["clip"],) if sys.platform == "win32" else (["pbcopy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"])
+    for cmd in cmds:
         if shutil.which(cmd[0]):
             try:
-                subprocess.run(cmd, input=text.encode("utf-8"), check=True, timeout=3)
+                enc = "utf-16le" if cmd[0] == "clip" else "utf-8"
+                subprocess.run(cmd, input=text.encode(enc), check=True, timeout=3)
                 return True
             except Exception:
                 pass
