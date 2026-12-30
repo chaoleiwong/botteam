@@ -15,7 +15,7 @@ __pycache__/
 *.egg-info/
 
 # Compiled macOS Accessibility helper binary (rebuilt automatically on launch)
-bin/muse_ax
+bin/
 
 # OS & editor junk
 .DS_Store
