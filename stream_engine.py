@@ -874,11 +874,12 @@ class RoomEngine:
 
         try:
             deliv_dir = room_deliverables_dir(room.room_id)
+            exec_cwd = Path(room.cwd) if Path(room.cwd).is_dir() else Path.home()
             if coord.engine == "agy":
                 final_snap = await self._stream_agy(
                     snap,
                     prompt,
-                    Path(room.cwd),
+                    exec_cwd,
                     deliv_dir,
                     native_sid,
                     allow_workspace_write=room.write_enabled,
@@ -888,7 +889,7 @@ class RoomEngine:
                 final_snap = await self._stream_codex(
                     snap,
                     prompt,
-                    Path(room.cwd),
+                    exec_cwd,
                     deliv_dir,
                     native_sid,
                     allow_workspace_write=room.write_enabled,
@@ -896,7 +897,7 @@ class RoomEngine:
                 )
             else:
                 final_snap = await self._stream_grok(
-                    snap, prompt, Path(room.cwd), native_sid, allow_write=room.write_enabled
+                    snap, prompt, exec_cwd, native_sid, allow_write=room.write_enabled
                 )
         except Exception as exc:
             final_snap = dataclasses.replace(snap, done=True, ok=False, error=str(exc))
