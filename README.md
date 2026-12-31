@@ -1,53 +1,83 @@
-# BotTeam · 多智能体终端协同工作台
+<div align="center">
 
-BotTeam 是一个跨平台（macOS / Linux / Windows 10/11）全屏终端多智能体协同工作台，基于 Python、Textual 与 SQLite 构建。它把本机已登录的 **Antigravity (`agy`)**、**Grok CLI**、**OpenAI Codex CLI** 与 **Muse.app**（macOS 桌面辅助功能桥接）统一接入同一个终端界面协同工作，直接复用官方订阅 CLI，无需额外付费 API Key。
+# BotTeam
 
-- 完整图文手册见 [使用说明.md](./使用说明.md)
-- 全部配图源码与高清图位于 [docs/images/](./docs/images/)
+**Multi-Agent Terminal Workspace (TUI) for Orchestrating Antigravity (`agy`), OpenAI Codex CLI, Grok CLI & Muse**
 
----
+*One unified full-screen terminal. Swappable lead coordinator, 4-column Kanban boards, live telemetry monitor, read-only workspace sandbox & local-first memory — **zero extra API keys required**.*
 
-## 1. 全屏工作台总览
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/downloads/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-10B981.svg)](#quick-start)
+[![TUI: Textual](https://img.shields.io/badge/TUI-Textual-06B6D4.svg)](https://textual.textualize.io/)
+[![GitHub Stars](https://img.shields.io/github/stars/chaoleiwong/botteam?style=social)](https://github.com/chaoleiwong/botteam/stargazers)
 
-![BotTeam 全屏交互式工作台界面与功能区图解](./docs/images/01_tui_workbench.png)
+[**Full User Guide**](./USER_GUIDE.md) · [**Quick Start**](#quick-start) · [**Architecture**](#2-orchestration-architecture--kanban-lifecycle) · [**Cheat Sheet**](#4-one-page-quick-reference-cheat-sheet) · [**Contributing**](./CONTRIBUTING.md)
 
-- **等批置顶**：存在待验收卡片、待确认提问或预算触顶的项目群自动置顶并高亮提醒。
-- **多引擎总管**：默认由 `@agy` 担任总管（侧栏带 `[总管]` 徽章），可随时执行 `/coord agy|grok|codex` 切换统筹引擎。
-- **提问变按钮**：输入框上方根据实时状态自动弹出「验收」「重做」「预算 +4 次」「终止卡顿 Bot」等一键操作按钮。
-- **三页签抽屉**：右侧抽屉集成「看板」「记忆」「设置」，支持直接鼠标点击运行、验收、删除与配置调整。
-
----
-
-## 2. 调度架构与四列看板闭环
-
-![BotTeam 多引擎总管调度架构与四列看板闭环流程](./docs/images/02_architecture_workflow.png)
-
-- **按需白名单防乱派**：普通单问单答由当前总管直接回答，零额外派单；明确点名分工时严格锁定白名单，防止误派无关成员。
-- **双层文件安全边界**：默认开启「原件只读 + `deliverables/` 独立可写」，保护原始图纸与合同台账不被覆盖或删除。
-- **预算熔断防烧穿**：按房间独立统计单轮调用次数与累计耗时（默认 `8 次 / 600s`），触顶后自动拦截并等待人工确认续跑。
-- **四列自动化看板**：支持 `待办 (todo)` -> `进行中 (doing)` -> `待验收 (review)` -> `完成 (done)`，任务完成后强制进入「待验收」，绝不跳过人工确认。
+</div>
 
 ---
 
-## 3. 实时监控大屏、看门狗与透明记忆
+## Why BotTeam?
 
-![Bot 实时监控大屏 (F2)、静默卡死看门狗与透明记忆机制](./docs/images/03_monitor_and_safety.png)
+Most developers already pay for official AI CLI subscriptions (**Antigravity `agy`**, **OpenAI Codex CLI**, **Grok CLI**), yet end up juggling four separate terminal tabs, copy-pasting context between agents, and worrying about runaway token loops or accidental edits to source files.
 
-- **1 秒级监控大屏（`F2`）**：集中查看所有智能体的独立计时、底层 `PID`、当前调用工具、成功率与最近事件流。
-- **静默卡死分级看门狗**：连续 `45s` 无输出自动标黄预警，超过 `120s` 标红告警并触发桌面通知，支持 `/kill @bot` 精准单杀卡顿进程而不影响其他成员。
-- **本地透明持久化记忆（`/mem`）**：支持「全局记忆」与「本群记忆」双作用域，存储在本地 SQLite，跨会话、跨 `/reset` 永久有效，100% 透明可随时增删。
+**BotTeam** brings all of your existing CLI agents into a single, keyboard-and-mouse full-screen TUI built on **Python + Textual + SQLite**:
+
+| Capability | BotTeam |
+| :--- | :--- |
+| **Zero Extra API Keys** | Directly reuses your locally authenticated `agy`, `codex`, `grok`, and `muse` CLIs |
+| **Swappable Coordinator** | `@agy` leads by default; switch live to `@grok` or `@codex` anytime with `/coord` |
+| **Anti-Spam Allowlist** | Simple Q&A triggers zero dispatches; explicit `@mentions` strictly lock worker scope |
+| **4-Column Kanban Boards** | `todo` -> `doing` -> `review` -> `done` with mandatory human sign-off |
+| **Budget Circuit Breaker** | Per-room cap (default `8 calls / 600s`) stops runaway loops before burning quota |
+| **Read-Only Safety Guard** | Protects your original workspace by default; writes outputs to isolated `deliverables/` |
+| **Live Telemetry (`F2`)** | 1s refresh per-agent timer, PID, active tool, 45s/120s stall watchdog & `/kill @bot` |
+| **Local-First Memory** | Transparent global & per-room SQLite memory that survives restarts and `/reset` |
 
 ---
 
-## 4. 一页纸快捷键与指令速查
+## 1. Full-Screen Interactive TUI Workspace
 
-![BotTeam 一页纸快捷键与指令速查卡](./docs/images/04_quick_reference_card.png)
+![BotTeam Full-Screen Interactive TUI Workspace](./docs/images/01_tui_workbench.png)
+
+- **Priority Room Pinning**: Rooms awaiting Kanban review, user approval, or budget extension automatically pin to the top of the sidebar.
+- **Swappable Lead Coordinator**: The active coordinator carries a `[LEAD]` badge in the sidebar and can be switched on the fly via `/coord agy|grok|codex`.
+- **Ask-User Action Bar**: Contextual one-click buttons (`Approve`, `Retry`, `Budget +4`, `Kill Stalled`) appear directly above the input box whenever action is needed.
+- **3-Tab Visual Drawer (`Ctrl+B`)**: Manage **Board**, **Memory**, and **Config** with direct mouse clicks — no memorization required.
 
 ---
 
-## 快速安装与启动
+## 2. Orchestration Architecture & Kanban Lifecycle
 
-环境要求：Python 3.10+，本机已安装并登录至少一个受支持的 CLI（`agy` / `grok` / `codex`）。
+![BotTeam Multi-Engine Orchestration Architecture & Kanban Lifecycle](./docs/images/02_architecture_workflow.png)
+
+- **On-Demand Dispatch Allowlist**: Code-level gating prevents the coordinator from needlessly waking other agents on simple questions, while honoring explicit multi-agent assignments.
+- **Dual-Layer File Safety Sandbox**: Original workspace directories remain **Read-Only** by default (`Ctrl+W` to toggle); generated reports, CSVs, and spreadsheets are written to per-room `deliverables/<room>/`.
+- **Human-in-the-Loop Kanban**: Finished tasks move automatically to **In Review** and wait for human confirmation (`Done` button or `/card done <id>`).
+
+---
+
+## 3. Live Bot Monitor (`F2`), Stall Watchdog & Local Memory
+
+![Live Bot Monitor (F2), Stall Watchdog & Local-First Memory](./docs/images/03_monitor_and_safety.png)
+
+- **1-Second Telemetry Dashboard (`F2`)**: Inspect every agent's PID, elapsed time, active tool call, success/error counts, and recent event stream.
+- **Escalating Stall Watchdog**: Silent agents flag amber at `45s` and red at `120s` with native desktop notifications (macOS Notification Center / Linux `notify-send`).
+- **Precision Single-Agent Kill (`/kill @bot`)**: Terminate one wedged subprocess without interrupting healthy teammates.
+- **100% Transparent Local Memory (`/mem`)**: Persist project rules and global preferences in SQLite; inspect or delete any entry at any time.
+
+---
+
+## 4. One-Page Quick Reference Cheat Sheet
+
+![BotTeam Quick Reference Cheat Sheet](./docs/images/04_quick_reference_card.png)
+
+---
+
+## Quick Start
+
+**Requirements**: Python 3.10+ and at least one authenticated CLI (`agy`, `codex`, or `grok`) installed locally.
 
 ### macOS / Linux
 
@@ -57,9 +87,9 @@ cd botteam
 bash install.sh
 ```
 
-`install.sh` 会自动创建独立 `.venv` 虚拟环境、安装依赖（`textual`、`rich`、`openpyxl`、`pypdf`）并将 `botteam` 链接至 `~/.local/bin/botteam`。
+`install.sh` creates an isolated `.venv`, installs dependencies (`textual`, `rich`, `openpyxl`, `pypdf`), and symlinks `botteam` to `~/.local/bin/botteam`.
 
-### Windows 10 / 11（PowerShell）
+### Windows 10 / 11 (PowerShell)
 
 ```powershell
 git clone https://github.com/chaoleiwong/botteam.git
@@ -67,39 +97,49 @@ cd botteam
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-### 启动与自检
+### Verify & Launch
 
 ```bash
-# 1. 启动全屏交互工作台（默认绑定当前目录，原件只读）
+# 1. Check installed CLIs, auth status & local proxy
+botteam doctor
+
+# 2. Launch the full-screen TUI workspace (defaults to read-only on your project dir)
 botteam ~/your-project
 
-# 2. 启动 tmux 多窗格驾驶舱（macOS / Linux）
+# 3. Launch the multi-pane tmux cockpit (macOS / Linux)
 botteam tmux ~/your-project
+```
 
-# 3. 检查 agy / grok / codex 订阅登录状态与代理
-botteam doctor
+For full walkthroughs, custom bot personas, and troubleshooting, read the [Illustrated User Guide](./USER_GUIDE.md).
+
+---
+
+## Project Structure
+
+```text
+botteam/
+├── botteam.py         # CLI entrypoint (tui / tmux / run / doctor)
+├── tui.py             # Textual full-screen UI, F2 monitor, 3-tab drawer & modals
+├── stream_engine.py   # Async streaming engine, allowlist dispatch, watchdog & budget guard
+├── store.py           # SQLite WAL persistence (rooms, messages, Kanban cards, memory)
+├── adapters.py        # AGY / Grok / Codex / Muse adapters & read-only sandbox guard
+├── orchestrator.py    # Multi-stage batch orchestration runner
+├── tmux_workspace.py  # Multi-pane tmux workspace launcher
+├── muse_ax.swift      # macOS Muse.app Accessibility bridge source
+├── install.sh         # macOS / Linux installer
+├── install.ps1        # Windows PowerShell installer
+├── docs/images/       # High-DPI diagrams & social preview banner
+├── USER_GUIDE.md      # Complete illustrated user manual
+└── requirements.txt   # Python dependencies
 ```
 
 ---
 
-## 目录结构
+## Contributing & Community
 
-```text
-botteam/
-├── botteam.py         # CLI 入口（tui / tmux / run / doctor）
-├── tui.py             # Textual 全屏终端 UI、监控大屏、三页签抽屉与弹窗
-├── stream_engine.py   # 异步流式引擎、按需白名单调度、遥测看门狗与预算熔断
-├── store.py           # SQLite WAL 持久化（房间 / 消息 / 看板卡片 / 透明记忆）
-├── adapters.py        # AGY / Grok / Codex / Muse 适配器与只读沙箱护栏
-├── orchestrator.py    # 批处理多阶段协同编排器
-├── tmux_workspace.py  # tmux 多窗格驾驶舱启动器
-├── muse_ax.swift      # macOS Muse.app 辅助功能桥接源码
-├── install.sh         # macOS / Linux 一键安装脚本
-├── install.ps1        # Windows PowerShell 一键安装脚本
-├── docs/images/       # 图文说明书高清配图
-├── 使用说明.md         # 完整图文使用手册
-└── requirements.txt   # Python 依赖清单
-```
+Issues, feature requests, and pull requests are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) to get started.
+
+If BotTeam saves you time across your AI CLIs, consider giving the repo a **Star** — it helps other developers discover the project.
 
 ## License
 
