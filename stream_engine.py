@@ -92,7 +92,10 @@ def compute_dispatch_allowlist(
     low = user_text.lower()
     # Mask out "grok bot" / "grokbot" first so "bot" doesn't interfere, while noting grok was referenced
     mentions_coord = False
-    if any(k in low for k in (f"@{coord_id}", coord_id, "grok bot", "grokbot", "总管")):
+    coord_tokens = [f"@{coord_id}", coord_id, "总管"]
+    if coord_id == "grok":
+        coord_tokens.extend(["grok bot", "grokbot"])
+    if any(k in low for k in coord_tokens):
         mentions_coord = True
 
     cleaned_for_workers = re.sub(r"grok\s*bot", " ", low)
@@ -813,18 +816,22 @@ class RoomEngine:
         if not room:
             return
         members = {b.bot_id: b for b in self.store.get_room_members(room_id)}
+        coord_id = room.coordinator_id
         created = []
-        if "agy" in members:
-            created.append(self.store.add_board_card(room_id, f"[深度审查] {task_text[:28]}", task_text, assignee="agy", col="todo"))
-        if "codex" in members:
-            created.append(self.store.add_board_card(room_id, f"[数据/代码交付] {task_text[:28]}", task_text, assignee="codex", col="todo"))
-        if "muse" in members:
-            created.append(self.store.add_board_card(room_id, f"[独立盲审] {task_text[:28]}", task_text, assignee="muse", col="todo"))
+        role_map = [
+            ("agy", "深度审查"),
+            ("codex", "数据/代码交付"),
+            ("grok", "信息核查与统筹"),
+            ("muse", "独立盲审"),
+        ]
+        for bid, rlabel in role_map:
+            if bid in members and bid != coord_id:
+                created.append(self.store.add_board_card(room_id, f"[{rlabel}] {task_text[:28]}", task_text, assignee=bid, col="todo"))
         card_list = "、".join(f"#{c.card_id}(@{c.assignee})" for c in created)
         notice = self.store.add_message(
             room_id, "system", "系统", "system",
             f"⚔️ **四角色 Agent 军团已集结**（预算上限 `{room.budget_max_calls}` 次 / `{room.budget_max_sec}s`）\n"
-            f"已自动创建看板卡片：{card_list}\n正在移交 `@grok` 总管统一协同推进…",
+            f"已自动创建看板卡片：{card_list}\n正在移交 `@{coord_id}` 总管统一协同推进…",
         )
         self.on_message_saved(notice)
         await self.handle_user_message(room_id, f"全员协同分工执行以下任务（按军团编队推进并严格遵守预算上限）：{task_text}")
@@ -866,9 +873,31 @@ class RoomEngine:
         self.on_stream_update(snap)
 
         try:
-            final_snap = await self._stream_grok(
-                snap, prompt, Path(room.cwd), native_sid, allow_write=room.write_enabled
-            )
+            deliv_dir = room_deliverables_dir(room.room_id)
+            if coord.engine == "agy":
+                final_snap = await self._stream_agy(
+                    snap,
+                    prompt,
+                    Path(room.cwd),
+                    deliv_dir,
+                    native_sid,
+                    allow_workspace_write=room.write_enabled,
+                    allow_deliverable_write=False,
+                )
+            elif coord.engine == "codex":
+                final_snap = await self._stream_codex(
+                    snap,
+                    prompt,
+                    Path(room.cwd),
+                    deliv_dir,
+                    native_sid,
+                    allow_workspace_write=room.write_enabled,
+                    allow_deliverable_write=False,
+                )
+            else:
+                final_snap = await self._stream_grok(
+                    snap, prompt, Path(room.cwd), native_sid, allow_write=room.write_enabled
+                )
         except Exception as exc:
             final_snap = dataclasses.replace(snap, done=True, ok=False, error=str(exc))
 

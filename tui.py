@@ -48,6 +48,7 @@ HELP_TEXT = """### 快捷操作与斜杠命令
 | `/mem` / `/mem add <内容>` / `/mem global <内容>` / `/mem del <id>` | 本地透明持久化记忆（跨会话与 `/reset` 始终生效，可随时查看增删） |
 | `/budget <最大调用次数> [最大耗时秒]` | 设置当前房间的防烧穿预算熔断上限（默认 `8 次 / 600s`） |
 | `/legion <任务描述>` | 一键启动四角色 Agent 军团编队（自动建看板卡片 + 预算保护） |
+| `/coord <agy\\|grok\\|codex>` | 切换当前群聊的**总管智能体**（默认 `agy`，可随时切换为 `grok` 或 `codex`） |
 | `F2` 或 `/monitor` | 打开**实时 Bot 监控大屏**（独立计时、静默卡死预警、PID、最近事件流与精准单杀） |
 | `Ctrl+K` | 打开**快速跳转与命令面板**（模糊搜索群聊、单聊与斜杠指令） |
 | `/kill @bot` / `/retry` / `/copy` | 精准单杀指定卡顿 Bot / 一键重试上轮指令 / 复制最后一条智能体回复到剪贴板 |
@@ -972,6 +973,7 @@ class BotTeamApp(App[None]):
                             yield Label("房间与预算", classes="sec-title")
                             yield Static("", id="inspector-info")
                             yield Button("⚡ 放宽预算 (+4次)", id="btn-bump-budget", classes="util-btn")
+                            yield Button("👑 切换总管 (agy/grok/codex)", id="btn-cycle-coord", classes="util-btn")
                             yield Label("群内参与成员（点击开关）", classes="sec-title")
                             yield Vertical(id="member-toggles")
                             yield Label("快捷工具", classes="sec-title")
@@ -1428,6 +1430,14 @@ class BotTeamApp(App[None]):
                 self.store.set_room_budget(room.room_id, room.budget_max_calls + 4, room.budget_max_sec + 300)
                 self._refresh_header_and_inspector()
                 self._post_system_notice(f"⚡ 已将本房间预算放宽至 `{room.budget_max_calls + 4}` 次 / `{room.budget_max_sec + 300}s`。")
+        elif bid == "btn-cycle-coord":
+            room = self.store.get_room(self.current_room_id)
+            if room and room.kind == "group":
+                order = ["agy", "grok", "codex"]
+                nxt = order[(order.index(room.coordinator_id) + 1) % len(order)] if room.coordinator_id in order else "agy"
+                if self.store.set_room_coordinator(room.room_id, nxt):
+                    self._refresh_header_and_inspector()
+                    self._post_system_notice(f"👑 已将当前群总管切换为 **`@{nxt}`**。")
         elif bid == "btn-doctor":
             await self._run_doctor(prompt_ax=False)
         elif bid == "btn-ax":
@@ -1752,6 +1762,20 @@ class BotTeamApp(App[None]):
             task = asyncio.create_task(self.engine.run_legion(self.current_room_id, task_desc))
             self._running_tasks.add(task)
             task.add_done_callback(self._running_tasks.discard)
+        elif cmd in ("/coord", "/coordinator"):
+            room = self.store.get_room(self.current_room_id)
+            if not room or room.kind != "group":
+                self._post_system_notice("⚠️ 仅项目群聊支持切换总管。")
+                return
+            if not args:
+                self._post_system_notice(f"当前群总管为 **`@{room.coordinator_id}`**。切换用法：`/coord agy` | `/coord grok` | `/coord codex`")
+                return
+            target = args[0].lower().strip().lstrip("@")
+            if self.store.set_room_coordinator(room.room_id, target):
+                self._refresh_header_and_inspector()
+                self._post_system_notice(f"👑 已将当前群总管切换为 **`@{target}`**（已自动重置其会话句柄以立即接管统筹）。")
+            else:
+                self._post_system_notice(f"⚠️ 无法切换总管为 `{target}`（请指定有效的 `agy`、`grok` 或 `codex`）。")
         elif cmd in ("/monitor", "/mon", "/status"):
             self.action_open_monitor()
         elif cmd == "/kill":

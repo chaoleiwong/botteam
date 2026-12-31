@@ -291,7 +291,7 @@ class TeamStore:
                 conn.execute(
                     """
                     INSERT INTO rooms (room_id, name, kind, cwd, write_enabled, coordinator_id, auto_collab, max_hops, created_at)
-                    VALUES ('main', '工作总群', 'group', ?, 0, 'grok', 1, 5, ?)
+                    VALUES ('main', '工作总群', 'group', ?, 0, 'agy', 1, 5, ?)
                     """,
                     (self.default_cwd, now),
                 )
@@ -444,7 +444,7 @@ class TeamStore:
         name: str,
         cwd: str,
         member_ids: list[str] | None = None,
-        coordinator_id: str = "grok",
+        coordinator_id: str = "agy",
     ) -> Room:
         rid = room_id.lower().strip().lstrip("#")
         now = self._now()
@@ -499,6 +499,18 @@ class TeamStore:
             conn.execute("UPDATE rooms SET write_enabled = ? WHERE room_id = ?", (1 if write_enabled else 0, room_id))
             # Reset codex session so sandbox flag (-s workspace-write vs read-only) updates cleanly
             conn.execute("UPDATE bot_sessions SET native_session_id = '' WHERE room_id = ? AND bot_id = 'codex'", (room_id,))
+
+    def set_room_coordinator(self, room_id: str, bot_id: str) -> bool:
+        bid = bot_id.lower().strip().lstrip("@")
+        with self._lock, self._connect() as conn:
+            bot = conn.execute("SELECT bot_id, engine FROM bots WHERE bot_id = ?", (bid,)).fetchone()
+            if not bot or bot["engine"] == "muse":
+                return False
+            conn.execute("UPDATE rooms SET coordinator_id = ? WHERE room_id = ?", (bid, room_id))
+            conn.execute("INSERT OR IGNORE INTO room_members (room_id, bot_id, position) VALUES (?, ?, 0)", (room_id, bid))
+            # Reset new coordinator's native session so it adopts Supervisor instructions cleanly
+            conn.execute("UPDATE bot_sessions SET native_session_id = '' WHERE room_id = ? AND bot_id = ?", (room_id, bid))
+            return True
 
     def get_room_members(self, room_id: str) -> list[BotProfile]:
         with self._lock, self._connect() as conn:
