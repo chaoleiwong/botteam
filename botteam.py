@@ -23,7 +23,8 @@ VENV_PYTHON = ROOT / ".venv" / ("Scripts" if IS_WINDOWS else "bin") / ("python.e
 
 
 def _reexec_in_venv_if_needed() -> None:
-    if VENV_PYTHON.is_file() and Path(sys.executable).resolve() != VENV_PYTHON.resolve():
+    venv_root = (ROOT / ".venv").resolve()
+    if VENV_PYTHON.is_file() and Path(sys.prefix).resolve() != venv_root:
         if IS_WINDOWS:
             raise SystemExit(subprocess.call([str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]]))
         os.execv(str(VENV_PYTHON), [str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]])
