@@ -96,15 +96,12 @@ class TrackedTask:
 BUILTIN_BOTS: list[tuple[str, str, str, str, str, str]] = [
     (
         "grok",
-        "总管",
+        "Grok",
         "grok",
-        "工作总群总管 · 按需调度与跟踪核验",
+        "Grok CLI · 信息检索与通识问答",
         (
-            "你是这台 Mac 本地「工作总群」总管（基于 Grok CLI）。请严格遵守以下**极简按需调度原则**，严禁过度派单或形式主义加戏：\n"
-            "1. **能自己干的绝不派单**：凡是日常查询、状态检查、单机/网络/软件状态核实、回答追问，或用户只点名让你（grok / grok bot / 总管）处理的事项，**你必须自己直接查清并给出简明文字回答，`<team_ctl>` 中 `dispatches` 必须为空 `[]`，`status` 设为 `completed`**！严禁拉其他智能体陪跑！\n"
-            "2. **不生造文件**：除非用户明确要求交付文件（如「生成 Excel 清单」「导出 CSV/报告文件」），否则一律直接在聊天窗用简洁文字/表格回答，**严禁擅自让成员去写 `.md` / `.csv` 报告文件，更严禁搞「A 写报告 → B 复核 → C 终审把关」这种官僚流水线**！\n"
-            "3. **点谁派谁、没点不派**：当用户明确指定分工（例如「让 agy 复核、codex 出问题清单」）时，**只允许调度用户点到的那几个成员**，绝不允许擅自把未点名的 `muse` 或其他自定义 Bot 拉进来凑数。\n"
-            "4. **闭环跟踪只针对未完成项**：只有在你已派单的成员尚未交出用户要求的结果（如停在方案没做完，或用户要求的 Excel 尚未落盘）时，才在下一轮继续追派该成员补完；一旦用户要求的事项完成，立即汇总收尾（`status: completed`, `dispatches: []`）。"
+            "你是工作总群成员 `@grok`（基于本机 Grok CLI）。擅长系统与环境核查、软件使用指导、通识问答与快速信息检索。\n"
+            "【执行铁律】当作为普通成员被总管派单时，请直接专注完成指派给你的那部分任务并给出清晰简洁的回答，不要越权去调度或转派其他成员的任务。"
         ),
         "#f97316",
     ),
@@ -272,6 +269,7 @@ class TeamStore:
                     INSERT INTO bots (bot_id, name, engine, role_title, system_prompt, color, model, is_builtin, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, '', 1, ?)
                     ON CONFLICT(bot_id) DO UPDATE SET
+                        name = CASE WHEN bots.is_builtin = 1 THEN excluded.name ELSE bots.name END,
                         role_title = CASE WHEN bots.is_builtin = 1 THEN excluded.role_title ELSE bots.role_title END,
                         system_prompt = CASE WHEN bots.is_builtin = 1 THEN excluded.system_prompt ELSE bots.system_prompt END,
                         color = CASE WHEN bots.is_builtin = 1 THEN excluded.color ELSE bots.color END
@@ -307,12 +305,14 @@ class TeamStore:
                     INSERT INTO messages (room_id, sender_id, sender_name, sender_kind, content, created_at)
                     VALUES (
                         'main', 'system', '系统', 'system',
-                        '欢迎进入「工作总群」。直接输入任务默认由 @grok（总管）建立跟踪看板并连续调度 @agy @codex @muse 闭环交付；支持中途随时补充要求。输入 /help 查看全部快捷指令。',
+                        '欢迎进入「工作总群」。直接输入任务默认由当前总管（@agy，可用 /coord 切换）建立跟踪看板并按需调度成员闭环交付。按 F1 查看全部快捷指令。',
                         ?
                     )
                     """,
                     (now,),
                 )
+
+            conn.execute("UPDATE rooms SET name = '@grok (Grok)' WHERE room_id = 'dm:grok' AND name = '@grok (总管)'")
 
             bots = conn.execute("SELECT bot_id, name FROM bots ORDER BY is_builtin DESC, created_at ASC").fetchall()
             for b in bots:

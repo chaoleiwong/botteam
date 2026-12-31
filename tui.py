@@ -949,7 +949,7 @@ class BotTeamApp(App[None]):
                         yield Button("❓ F1", id="tag-help", classes="tag-btn")
                     with Horizontal(id="input-row"):
                         yield Input(
-                            placeholder="直接发消息由 @grok 总管统筹；Ctrl+K 快捷面板；F2 监控大屏；↑↓ 历史记录",
+                            placeholder="直接发消息由当前总管（@agy）统筹；/coord 切换总管；Ctrl+K 快捷面板；F2 监控大屏",
                             id="chat-input",
                         )
                         yield Button("发送 ⏎", id="send-btn", variant="primary")
@@ -1054,9 +1054,12 @@ class BotTeamApp(App[None]):
 
         dm_box = self.query_one("#dm-list", Vertical)
         dm_box.remove_children()
+        cur_room = self.store.get_room(self.current_room_id)
+        cur_coord = cur_room.coordinator_id if (cur_room and cur_room.kind == "group") else ""
         for b in self.store.list_bots():
             dm_id = f"dm:{b.bot_id}"
-            btn = Button(f"@{b.bot_id} · {b.name}", name=f"nav-dm:{b.bot_id}", classes="nav-btn")
+            crown = "👑 " if b.bot_id == cur_coord else ""
+            btn = Button(f"{crown}@{b.bot_id} · {b.name}", name=f"nav-dm:{b.bot_id}", classes="nav-btn")
             if dm_id == self.current_room_id:
                 btn.add_class("-active")
             dm_box.mount(btn)
