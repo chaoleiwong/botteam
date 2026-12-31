@@ -510,7 +510,16 @@ class RoomEngine:
         mem_block = self.store.format_memories_for_prompt(room.room_id)
         mem_section = f"\n{mem_block}\n" if mem_block else ""
 
-        prompt = f"""{coord.system_prompt}
+        supervisor_identity = (
+            f"【你就是本群当前唯一总管：@{coord.bot_id}（{coord.name} · 引擎 {coord.engine}）】\n"
+            "重要：无论你平时角色是什么，**现在你就是本群总管（Coordinator）**！绝不要说「由总管调度、我不派单」——你本人就是负责统筹、派单与闭环核验的总管！\n"
+            "请严格遵守以下按需调度原则：\n"
+            f"1. **点谁派谁**：只要用户在消息中明确分配了给其他成员（白名单 `{worker_ids}` 内）的任务，**你必须在末尾 `<team_ctl>` 的 `dispatches` 数组中立刻为每个被点到的白名单成员生成派单对象**，系统才能唤醒他们执行！\n"
+            "2. **能自己干且未点名他人时直接答**：若用户只问了你的事且未点名其他成员，自己直接答完并设 `dispatches: []`、`status: completed`。\n"
+            f"3. **不乱派、不生造文件**：只允许调度白名单 `{worker_ids}` 中的成员；除非用户明确要求生成文件，严禁擅自要求成员写报告文件。"
+        )
+
+        prompt = f"""{supervisor_identity}
 {mem_section}
 === 当前环境与权限真相（每次必读） ===
 1. 权限状态：{mode_desc}
