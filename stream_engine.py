@@ -65,7 +65,16 @@ OnStreamUpdate = Callable[[StreamSnapshot], None]
 OnMessageSaved = Callable[[ChatMessage], None]
 OnTaskUpdated = Callable[[str, TrackedTask | None], None]  # (room_id, task)
 
-DELIVERABLE_KEYWORDS = ("excel", "xlsx", "csv", "清单", "生成", "导出", "交付", "报告文件", "表格文件", "写入", "落盘")
+DELIVERABLE_KEYWORDS = (
+    "excel", "xlsx", "csv", "markdown", ".md", "pdf", "json",
+    "deliverables", "清单", "生成", "导出", "交付", "报告", "路线图",
+    "方案", "汇总", "写入", "落盘", "保存到", "输出到", "另存为",
+    "save to", "write to", "export", "report", "deliverable",
+)
+WRITE_FAILURE_SIGNALS = (
+    "写入审批请求失败", "尚未落盘", "未能落盘", "无法写入", "拒绝写入",
+    "read-only file system", "permission denied", "approval failed",
+)
 COLLAB_KEYWORDS = ("协同", "分工", "大家", "全员", "所有人", "各智能体", "多智能体", "交叉复核", "共同", "一起", "分别")
 TEAM_CTL_RE = re.compile(r"<team_ctl>\s*(\{.*?\})\s*</team_ctl>", flags=re.DOTALL)
 
@@ -210,6 +219,47 @@ def _deliverables_listing(deliv_dir: Path) -> str:
         ts = time.strftime("%H:%M:%S", time.localtime(st.st_mtime))
         lines.append(f"- `{p}` ({st.st_size} bytes, 更新于 {ts})")
     return "\n".join(lines)
+
+
+def _snapshot_deliverables(deliv_dir: Path) -> dict[str, tuple[int, float]]:
+    """Capture a lightweight (size, mtime_ns) snapshot of non-hidden files in deliverables dir."""
+    if not deliv_dir.is_dir():
+        return {}
+    snap: dict[str, tuple[int, float]] = {}
+    for p in deliv_dir.rglob("*"):
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(deliv_dir).parts):
+            try:
+                st = p.stat()
+                snap[str(p.relative_to(deliv_dir))] = (st.st_size, float(st.st_mtime_ns))
+            except OSError:
+                continue
+    return snap
+
+
+def _verify_deliverables_evidence(
+    deliv_dir: Path,
+    before: dict[str, tuple[int, float]],
+    reply_text: str,
+) -> tuple[bool, list[str], str]:
+    """Evidence Gate: verify that non-empty deliverable artifacts were actually created or updated."""
+    after = _snapshot_deliverables(deliv_dir)
+    changed: list[str] = []
+    for rel, (size, mtime_ns) in sorted(after.items()):
+        if size <= 0:
+            continue
+        prev = before.get(rel)
+        if prev is None or prev[0] != size or prev[1] != mtime_ns:
+            changed.append(f"{rel} ({size}B)")
+
+    low_reply = (reply_text or "").lower()
+    write_failed = any(sig in low_reply for sig in WRITE_FAILURE_SIGNALS)
+    if changed and not write_failed:
+        return True, changed, "已核验产物: " + ", ".join(changed[:5])
+    if changed and write_failed:
+        return False, changed, "回复包含写入失败提示，需人工核对产物: " + ", ".join(changed[:5])
+    if write_failed:
+        return False, [], "成员报告写入或审批失败，未检测到有效落盘产物"
+    return False, [], "任务要求产出交付文件，但 deliverables/ 目录未检测到新增或更新的非空文件"
 
 
 class RoomEngine:
@@ -626,11 +676,14 @@ class RoomEngine:
             )
             return
 
-        # Group mode: check if user explicitly used @bot_id direct call (excluding @grok coordinator)
+        # Group mode: check if user explicitly used @bot_id direct call.
+        # - If user mentions ONLY non-coordinator workers (e.g. "@codex check this"), run fast parallel direct call.
+        # - If user mentions BOTH the coordinator and worker(s) (e.g. "@grok ... @codex ..."), route through
+        #   the Closed-Loop Supervisor so the coordinator synthesizes & closes the loop after workers return!
         explicit_mentions = extract_mentions(text, members)
         coord = members.get(room.coordinator_id) or next(iter(members.values()))
 
-        if explicit_mentions and explicit_mentions != [coord.bot_id]:
+        if explicit_mentions and coord.bot_id not in explicit_mentions:
             want_deliv = _wants_deliverable_file(text)
             dispatches = [
                 {"agent": bid, "allow_deliverable_write": want_deliv, "instruction": text}
@@ -798,19 +851,44 @@ class RoomEngine:
         self._cancel_flags[room_id] = False
         self._room_busy[room_id] = True
         try:
+            want_deliv = _wants_deliverable_file(f"{card.title} {card.body}")
+            deliv_dir = room_deliverables_dir(room_id)
+            before_deliv = _snapshot_deliverables(deliv_dir) if want_deliv else {}
             self._room_budget_calls[room_id] = self._room_budget_calls.get(room_id, 0) + 1
             saved = await self._invoke_worker_bot(
                 room=room,
                 bot=bot,
                 instruction=instruction,
-                allow_deliverable_write=_wants_deliverable_file(f"{card.title} {card.body}"),
+                allow_deliverable_write=want_deliv,
             )
             if saved and saved.ok and not self._cancel_flags.get(room_id):
-                clip = saved.content.strip().replace("\n", " ")[:180]
+                if want_deliv:
+                    ev_ok, _changed, ev_summary = _verify_deliverables_evidence(deliv_dir, before_deliv, saved.content)
+                    if not ev_ok:
+                        self.store.update_board_card(
+                            card.card_id,
+                            col="doing",
+                            needs_you=True,
+                            last_reply=saved.content.strip().replace("\n", " ")[:180],
+                            error=f"[EVIDENCE_MISSING] {ev_summary}",
+                        )
+                        warn_notice = self.store.add_message(
+                            room_id, "system", "系统", "system",
+                            f"⚠️ **证据链验收拦截** — 看板卡片 **#{card.card_id}《{card.title}》** 未自动流转至待验收：\n"
+                            f"- 原因：{ev_summary}\n"
+                            f"- 建议：检查权限后点击重跑，或确认无误后执行 `/card done {card.card_id} --force`。",
+                        )
+                        self.on_message_saved(warn_notice)
+                        return
+                    clip = f"[📎 {ev_summary}] " + saved.content.strip().replace("\n", " ")[:140]
+                    ev_line = f"\n📎 **产物核验通过**：{ev_summary}"
+                else:
+                    clip = saved.content.strip().replace("\n", " ")[:180]
+                    ev_line = ""
                 self.store.update_board_card(card.card_id, col="review", needs_you=False, last_reply=clip, error="")
                 done_notice = self.store.add_message(
                     room_id, "system", "系统", "system",
-                    f"👀 看板卡片 **#{card.card_id}《{card.title}》** 已完成执行，自动流转至 **待验收 (review)**（可点击「✔️ 验收」或输入 `/card done {card.card_id}` 确认完结）。",
+                    f"👀 看板卡片 **#{card.card_id}《{card.title}》** 已完成执行，自动流转至 **待验收 (review)**（可点击「✔️ 验收」或输入 `/card done {card.card_id}` 确认完结）。{ev_line}",
                 )
                 self.on_message_saved(done_notice)
             else:
@@ -921,6 +999,23 @@ class RoomEngine:
             steps_val = ctl.get("steps") if isinstance(ctl.get("steps"), list) else []
             cons_val = [str(x) for x in (ctl.get("constraints") or []) if str(x).strip()]
             deliv_val = [str(x) for x in (ctl.get("deliverables") or []) if str(x).strip()]
+
+            # Evidence Gate for Supervisor completion: if deliverables were declared, verify they exist & are non-empty.
+            missing_delivs: list[str] = []
+            if status_val == "completed" and deliv_val:
+                for dpath in deliv_val:
+                    dp = Path(dpath)
+                    if not dp.is_absolute():
+                        dp = deliv_dir / dpath
+                    if not dp.is_file() or dp.stat().st_size <= 0:
+                        missing_delivs.append(dpath)
+                if missing_delivs:
+                    status_val = "waiting_user"
+                    visible_text = (
+                        f"{visible_text}\n\n---\n⚠️ **证据链门禁拦截完结**：以下声明的交付文件尚未落盘或为空，任务已转为「待确认」：\n"
+                        + "\n".join(f"- `{m}`" for m in missing_delivs[:8])
+                    ).strip()
+
             tracked = self.store.upsert_tracked_task(
                 room_id=room.room_id,
                 title=str(ctl.get("task_title") or "协同跟踪任务"),
@@ -1026,7 +1121,7 @@ class RoomEngine:
         prompt, synced_to = self._build_worker_prompt(
             room, bot, native_sid, last_synced, instruction, allow_deliverable_write=allow_deliverable_write
         )
-        cwd = Path(room.cwd)
+        cwd = Path(room.cwd) if Path(room.cwd).is_dir() else Path.home()
         deliv_dir = room_deliverables_dir(room.room_id)
         stream_id = self._next_stream_id(bot.bot_id)
 
@@ -1044,8 +1139,9 @@ class RoomEngine:
 
         try:
             if bot.engine == "grok":
+                grok_cwd = deliv_dir if (allow_deliverable_write and not ws_write) else cwd
                 final_snap = await self._stream_grok(
-                    snap, prompt, cwd, native_sid, allow_write=(ws_write or allow_deliverable_write)
+                    snap, prompt, grok_cwd, native_sid, allow_write=(ws_write or allow_deliverable_write)
                 )
             elif bot.engine == "agy":
                 final_snap = await self._stream_agy(

@@ -1475,10 +1475,17 @@ class BotTeamApp(App[None]):
             self._refresh_inspector()
         elif bname.startswith("act-card-done:"):
             cid = int(bname.split(":", 1)[1])
-            self.store.update_board_card(cid, col="done", needs_you=False)
-            self._refresh_navigation()
-            self._refresh_inspector()
-            self._post_system_notice(f"✅ 已验收并完结看板卡片 **#{cid}**。")
+            card = self.store.get_board_card(cid)
+            if card and card.error.startswith("[EVIDENCE_MISSING]"):
+                self._post_system_notice(
+                    f"⚠️ 看板卡片 **#{cid}** 当前处于「证据缺失拦截」状态（{card.error}）。\n"
+                    f"请先核对产物或重新执行；如确认强制完结，请输入 `/card done {cid} --force`。"
+                )
+            else:
+                self.store.update_board_card(cid, col="done", needs_you=False, error="")
+                self._refresh_navigation()
+                self._refresh_inspector()
+                self._post_system_notice(f"✅ 已验收并完结看板卡片 **#{cid}**。")
         elif bname.startswith("act-card-run:"):
             cid = int(bname.split(":", 1)[1])
             task = asyncio.create_task(self.engine.run_board_card(self.current_room_id, cid))
@@ -1738,6 +1745,16 @@ class BotTeamApp(App[None]):
             await self._handle_board_command(cmd, args)
         elif cmd in ("/mem", "/memory"):
             self._handle_memory_command(args)
+        elif cmd == "/reflect":
+            if not args:
+                self._post_system_notice("用法：`/reflect <踩坑教训或铁律>` 或 `/reflect global <全局铁律>`（自动写入置顶记忆，永不被挤出）")
+            else:
+                is_global = args[0].lower() == "global" and len(args) >= 2
+                lesson = " ".join(args[1:] if is_global else args)
+                m = self.store.add_reflection(self.current_room_id, lesson, global_scope=is_global)
+                self._refresh_inspector()
+                scope_lbl = "全局" if is_global else "本群"
+                self._post_system_notice(f"📌 已固化为{scope_lbl}置顶反思规则 `#{m.mem_id}`（永不被挤出）：{m.content}")
         elif cmd == "/budget":
             room = self.store.get_room(self.current_room_id)
             if not room:
@@ -1860,12 +1877,19 @@ class BotTeamApp(App[None]):
             task.add_done_callback(self._running_tasks.discard)
         elif sub == "done" and len(args) >= 2 and args[1].lstrip("#").isdigit():
             cid = int(args[1].lstrip("#"))
-            if self.store.update_board_card(cid, col="done", needs_you=False):
+            force = "--force" in args[2:] or "-f" in args[2:]
+            card = self.store.get_board_card(cid)
+            if not card:
+                self._post_system_notice(f"⚠️ 未找到卡片 `#{cid}`。")
+            elif card.error.startswith("[EVIDENCE_MISSING]") and not force:
+                self._post_system_notice(
+                    f"⚠️ 看板卡片 **#{cid}** 尚未通过证据链核验（{card.error}）。\n"
+                    f"请先重跑产出交付文件，或使用 `/card done {cid} --force` 强制归档。"
+                )
+            elif self.store.update_board_card(cid, col="done", needs_you=False, error=""):
                 self._refresh_navigation()
                 self._refresh_inspector()
                 self._post_system_notice(f"✅ 看板卡片 **#{cid}** 已验收归档至 `done`。")
-            else:
-                self._post_system_notice(f"⚠️ 未找到卡片 `#{cid}`。")
         elif sub in ("del", "rm", "delete") and len(args) >= 2 and args[1].lstrip("#").isdigit():
             cid = int(args[1].lstrip("#"))
             ok = self.store.delete_board_card(cid)
@@ -1886,29 +1910,36 @@ class BotTeamApp(App[None]):
                     "- 删除记忆：`/mem del <编号>`"
                 )
                 return
-            lines = ["### 🧠 本地透明持久化记忆（跨会话自动注入所有智能体）"]
+            lines = ["### 🧠 本地透明持久化记忆（📌 置顶规则永不被挤出，跨会话自动注入所有智能体）"]
             for m in mems:
                 tag = "全局" if m.scope == "global" else "本群"
-                lines.append(f"- `#{m.mem_id}` **[{tag}]** {m.content}")
+                pin = "📌" if m.pinned else ""
+                lines.append(f"- `#{m.mem_id}` **{pin}[{tag}]** {m.content}")
             self._post_system_notice("\n".join(lines))
             return
 
         sub = args[0].lower()
         if sub == "add" and len(args) >= 2:
-            m = self.store.add_memory(self.current_room_id, " ".join(args[1:]))
+            m = self.store.add_memory(self.current_room_id, " ".join(args[1:]), pinned=False)
             self._refresh_inspector()
             self._post_system_notice(f"🧠 已写入本群持久化记忆 `#{m.mem_id}`：{m.content}")
         elif sub == "global" and len(args) >= 2:
-            m = self.store.add_memory("global", " ".join(args[1:]))
+            m = self.store.add_memory("global", " ".join(args[1:]), pinned=True)
             self._refresh_inspector()
-            self._post_system_notice(f"🧠 已写入全局持久化记忆 `#{m.mem_id}`：{m.content}")
+            self._post_system_notice(f"🧠 已写入全局置顶记忆 `#{m.mem_id}`：{m.content}")
+        elif sub in ("pin", "unpin") and len(args) >= 2 and args[1].lstrip("#").isdigit():
+            mid = int(args[1].lstrip("#"))
+            flag = sub == "pin"
+            ok = self.store.set_memory_pinned(mid, flag)
+            self._refresh_inspector()
+            self._post_system_notice(f"{'📌 已置顶记忆' if flag else '取消置顶记忆'} `#{mid}`" if ok else f"⚠️ 未找到记忆 `#{mid}`。")
         elif sub in ("del", "rm", "delete") and len(args) >= 2 and args[1].lstrip("#").isdigit():
             mid = int(args[1].lstrip("#"))
             ok = self.store.delete_memory(mid)
             self._refresh_inspector()
             self._post_system_notice(f"{'🗑️ 已删除记忆' if ok else '⚠️ 未找到记忆'} `#{mid}`。")
         else:
-            self._post_system_notice("用法：`/mem` | `/mem add <本群记忆>` | `/mem global <全局记忆>` | `/mem del <编号>`")
+            self._post_system_notice("用法：`/mem` | `/mem add <本群记忆>` | `/mem global <全局置顶>` | `/mem pin|unpin <编号>` | `/mem del <编号>` | `/reflect <教训>`")
 
     async def _run_doctor(self, prompt_ax: bool) -> None:
         self._post_system_notice("正在检查本机 Grok / AGY / Codex 登录态与 Muse.app 辅助功能权限...")

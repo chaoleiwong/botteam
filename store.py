@@ -421,7 +421,14 @@ class TeamStore:
     def get_room(self, room_id: str) -> Room | None:
         with self._lock, self._connect() as conn:
             r = conn.execute("SELECT * FROM rooms WHERE room_id = ?", (room_id,)).fetchone()
-            return self._row_to_room(r) if r else None
+            if not r:
+                return None
+            room = self._row_to_room(r)
+            if room.cwd and not Path(room.cwd).is_dir():
+                healed = str(Path.home())
+                conn.execute("UPDATE rooms SET cwd = ? WHERE room_id = ?", (healed, room_id))
+                room = dataclasses.replace(room, cwd=healed)
+            return room
 
     @staticmethod
     def _row_to_room(r: sqlite3.Row) -> Room:
@@ -934,12 +941,35 @@ class TeamStore:
             cur = conn.execute("DELETE FROM memories WHERE mem_id = ?", (int(mem_id),))
             return cur.rowcount > 0
 
+    def set_memory_pinned(self, mem_id: int, pinned: bool) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE memories SET pinned = ? WHERE mem_id = ?",
+                (1 if pinned else 0, int(mem_id)),
+            )
+            return cur.rowcount > 0
+
+    def add_reflection(self, room_id: str, lesson: str, global_scope: bool = False) -> MemoryItem:
+        """Persist a mistake-to-rule reflection as a pinned memory that is never evicted."""
+        clean = lesson.strip()
+        if not clean:
+            raise ValueError("反思规则内容不能为空")
+        if not clean.startswith("[REFLECT]"):
+            clean = f"[REFLECT] {clean}"
+        scope = "global" if global_scope else room_id
+        return self.add_memory(scope, clean, source="reflect", pinned=True)
+
     def format_memories_for_prompt(self, room_id: str) -> str:
         mems = self.list_memories(room_id)
         if not mems:
             return ""
+        # Pinned rules (including /reflect lessons) are ALWAYS injected first and never evicted by recent notes.
+        pinned_mems = [m for m in mems if m.pinned]
+        normal_mems = [m for m in mems if not m.pinned][-12:]
+        selected = pinned_mems + normal_mems
         lines = []
-        for m in mems[-16:]:
+        for m in selected:
             tag = "全局" if m.scope == "global" else "本群"
-            lines.append(f"- [#{m.mem_id} {tag}] {m.content}")
-        return "【本地透明持久化记忆（跨会话有效，必须遵守）】\n" + "\n".join(lines)
+            pin_mark = "📌" if m.pinned else ""
+            lines.append(f"- [#{m.mem_id} {pin_mark}{tag}] {m.content}")
+        return "【本地透明持久化记忆（跨会话有效，置顶规则必须严格遵守）】\n" + "\n".join(lines)
