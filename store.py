@@ -12,7 +12,7 @@ import threading
 from typing import Any
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "botteam.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @dataclasses.dataclass
@@ -282,6 +282,16 @@ class TeamStore:
                 # so upgraded Supervisor & AGY auto-exec rules take effect immediately.
                 conn.execute("UPDATE bot_sessions SET native_session_id = ''")
                 conn.execute("UPDATE rooms SET max_hops = 5 WHERE kind = 'group' AND max_hops < 5")
+                if cur_ver < 5:
+                    # One-time migration: switch legacy group rooms created under old default ('grok') to 'agy'.
+                    # Future explicit `/coord grok` choices are preserved since user_version will be >= 5.
+                    conn.execute(
+                        "UPDATE rooms SET coordinator_id = 'agy' WHERE kind = 'group' AND coordinator_id = 'grok'"
+                    )
+                    conn.execute(
+                        "INSERT OR IGNORE INTO room_members (room_id, bot_id, position) "
+                        "SELECT room_id, 'agy', 0 FROM rooms WHERE kind = 'group'"
+                    )
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             cur = conn.execute("SELECT room_id FROM rooms WHERE room_id = 'main'").fetchone()
